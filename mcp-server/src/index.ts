@@ -29,7 +29,7 @@ import {
   McpError
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, resolve as resolvePath } from 'path';
@@ -302,27 +302,36 @@ function createMcpServer(handleTool: ToolHandler): Server {
 // ---------------------------------------------------------------------------
 
 async function killProcessOnPort(port: number): Promise<boolean> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return false;
+  }
   try {
     const platform = process.platform;
     let pid: string | undefined;
 
     if (platform === 'win32') {
-      const output = execSync(
-        `netstat -ano | findstr :${port} | findstr LISTENING`,
+      const output = execFileSync(
+        'netstat',
+        ['-ano'],
         { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }
       );
-      const match = output.trim().split('\n')[0]?.match(/\s+(\d+)\s*$/);
+      const portToken = `:${port}`;
+      const listeningLine = output
+        .split(/\r?\n/)
+        .find((line) => line.includes(portToken) && line.includes('LISTENING'));
+      const match = listeningLine?.trim().match(/\s+(\d+)\s*$/);
       pid = match?.[1];
     } else {
       // -sTCP:LISTEN is critical: plain `lsof -ti :PORT` also returns PIDs of
       // *clients* with an ESTABLISHED socket to that port. Godot is a client
       // of our WebSocket on 6505, so without this filter a "kill the process
       // on 6505" call can SIGTERM the Godot editor and crash it.
-      const output = execSync(
-        `lsof -ti :${port} -sTCP:LISTEN`,
+      const output = execFileSync(
+        'lsof',
+        ['-ti', `:${port}`, '-sTCP:LISTEN'],
         { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }
       );
-      pid = output.trim().split('\n')[0];
+      pid = output.trim().split(/\r?\n/)[0];
     }
 
     if (pid) {
